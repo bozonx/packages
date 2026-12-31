@@ -73,6 +73,82 @@ def format_checks(targets: list[tuple[str, str | None]], query_prefix: str) -> s
     return "\n".join(lines)
 
 
+def format_apt_upgrade_checks(targets: list[tuple[str, str | None]]) -> str:
+    blocks: list[str] = []
+    for pkg, smoke_cmd in targets:
+        qpkg = shlex.quote(pkg)
+        smoke_line = f"  {smoke_cmd}\n" if smoke_cmd else ""
+        blocks.append(
+            f"""mapfile -t versions < <(apt-cache madison {qpkg} | awk '{{print $3}}' | sort -Vu)
+if [[ ${{#versions[@]}} -ge 2 ]]; then
+  old_ver="${{versions[-2]}}"
+  new_ver="${{versions[-1]}}"
+  echo "Testing APT upgrade for {pkg}: $old_ver -> $new_ver"
+  apt-get install -y --allow-downgrades "{pkg}=$old_ver"
+  installed="$(dpkg-query -W -f='${{Version}}\\n' {qpkg})"
+  test "$installed" = "$old_ver"
+{smoke_line}  apt-get upgrade -y
+  installed="$(dpkg-query -W -f='${{Version}}\\n' {qpkg})"
+  test "$installed" = "$new_ver"
+{smoke_line}fi"""
+        )
+    return "\n".join(blocks)
+
+
+def format_dnf_upgrade_checks(targets: list[tuple[str, str | None]]) -> str:
+    blocks: list[str] = []
+    for pkg, smoke_cmd in targets:
+        qpkg = shlex.quote(pkg)
+        smoke_line = f"  {smoke_cmd}\n" if smoke_cmd else ""
+        blocks.append(
+            f"""mapfile -t versions < <(dnf repoquery --repo=bozonx --qf '%{{version}}-%{{release}}\\n' {qpkg} | sort -Vu)
+if [[ ${{#versions[@]}} -ge 2 ]]; then
+  old_ver="${{versions[-2]}}"
+  new_ver="${{versions[-1]}}"
+  echo "Testing DNF upgrade for {pkg}: $old_ver -> $new_ver"
+  dnf downgrade -y "{pkg}-$old_ver"
+  installed="$(rpm -q --qf '%{{version}}-%{{release}}\\n' {qpkg})"
+  test "$installed" = "$old_ver"
+{smoke_line}  dnf upgrade -y {qpkg}
+  installed="$(rpm -q --qf '%{{version}}-%{{release}}\\n' {qpkg})"
+  test "$installed" = "$new_ver"
+{smoke_line}fi"""
+        )
+    return "\n".join(blocks)
+
+
+def format_zypper_upgrade_checks(targets: list[tuple[str, str | None]]) -> str:
+    blocks: list[str] = []
+    for pkg, smoke_cmd in targets:
+        qpkg = shlex.quote(pkg)
+        smoke_line = f"  {smoke_cmd}\n" if smoke_cmd else ""
+        blocks.append(
+            f"""mapfile -t versions < <(
+  zypper --non-interactive se -s -x -r bozonx {qpkg} | while IFS='|' read -r _ name _ ver _; do
+    name="${{name#"${{name%%[![:space:]]*}}"}}"
+    name="${{name%"${{name##*[![:space:]]}}"}}"
+    ver="${{ver#"${{ver%%[![:space:]]*}}"}}"
+    ver="${{ver%"${{ver##*[![:space:]]}}"}}"
+    if [[ "$name" = {qpkg} && -n "$ver" ]]; then
+      printf '%s\\n' "$ver"
+    fi
+  done | sort -Vu
+)
+if [[ ${{#versions[@]}} -ge 2 ]]; then
+  old_ver="${{versions[-2]}}"
+  new_ver="${{versions[-1]}}"
+  echo "Testing Zypper upgrade for {pkg}: $old_ver -> $new_ver"
+  zypper --non-interactive install --oldpackage "{pkg}=$old_ver"
+  installed="$(rpm -q --qf '%{{version}}-%{{release}}\\n' {qpkg})"
+  test "$installed" = "$old_ver"
+{smoke_line}  zypper --non-interactive update {qpkg}
+  installed="$(rpm -q --qf '%{{version}}-%{{release}}\\n' {qpkg})"
+  test "$installed" = "$new_ver"
+{smoke_line}fi"""
+        )
+    return "\n".join(blocks)
+
+
 def run_docker(image: str, script: str) -> None:
     print(f"==> Smoke testing {image}...", flush=True)
     proc = subprocess.run(
@@ -123,17 +199,26 @@ def main() -> int:
         )
         deb_pkgs = " ".join(shlex.quote(pkg) for pkg, _ in deb_targets)
         deb_checks = format_checks(deb_targets, "dpkg -s")
+        apt_upgrade_checks = format_apt_upgrade_checks(deb_targets)
         apt_script = f"""set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+dpkg --add-architecture i386
 cat <<'EOF' > /etc/apt/sources.list.d/bozonx.sources
 {local_sources}EOF
-apt-get update
+apt_out="$(apt-get update 2>&1)"
+printf '%s\\n' "$apt_out"
+if printf '%s\\n' "$apt_out" | grep -q "Skipping acquire.*127\\.0\\.0\\.1"; then
+  echo "Unexpected APT multiarch acquire warning for local bozonx repository" >&2
+  exit 1
+fi
 apt-get install -y {deb_pkgs}
 {deb_checks}
+{apt_upgrade_checks}
 """
         tests.extend(
             [
                 ("debian:12", apt_script),
+                ("ubuntu:22.04", apt_script),
                 ("ubuntu:24.04", apt_script),
             ]
         )
@@ -144,11 +229,14 @@ apt-get install -y {deb_pkgs}
         )
         rpm_pkgs = " ".join(shlex.quote(pkg) for pkg, _ in rpm_targets)
         rpm_checks = format_checks(rpm_targets, "rpm -q")
+        dnf_upgrade_checks = format_dnf_upgrade_checks(rpm_targets)
+        zypper_upgrade_checks = format_zypper_upgrade_checks(rpm_targets)
         fedora_script = f"""set -euo pipefail
 cat <<'EOF' > /etc/yum.repos.d/bozonx.repo
 {local_repo}EOF
 dnf install -y {rpm_pkgs}
 {rpm_checks}
+{dnf_upgrade_checks}
 """
         suse_script = f"""set -euo pipefail
 rpm --import {base_url}/gpg.key
@@ -156,6 +244,7 @@ zypper --non-interactive addrepo --refresh {base_url}/rpm bozonx
 zypper --non-interactive refresh
 zypper --non-interactive install {rpm_pkgs}
 {rpm_checks}
+{zypper_upgrade_checks}
 """
         tests.extend(
             [

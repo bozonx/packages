@@ -70,6 +70,17 @@ def build_package_rows(manifest: dict[str, object]) -> str:
     return "\n        ".join(rows) if rows else '<tr><td colspan="4">No packages published yet.</td></tr>'
 
 
+def extract_apt_architectures(out_dir: Path, suite: str) -> str:
+    release_file = out_dir / "apt" / "dists" / suite / "Release"
+    if release_file.is_file():
+        for line in release_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("Architectures:"):
+                arches = line.split(":", 1)[1].strip()
+                if arches:
+                    return arches
+    return "amd64"
+
+
 def format_deb822_inline_key(gpg_key: Path) -> str:
     lines = gpg_key.read_text(encoding="utf-8").strip().splitlines()
     formatted: list[str] = []
@@ -279,11 +290,13 @@ def main() -> int:
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
     inline_key = format_deb822_inline_key(args.gpg_key)
+    apt_arches = extract_apt_architectures(out_dir, suite)
     sources_file = (
         "Types: deb\n"
         f"URIs: {site_url}/apt\n"
         f"Suites: {suite}\n"
         f"Components: {component}\n"
+        f"Architectures: {apt_arches}\n"
         "Signed-By:\n"
         f"{inline_key}\n"
     )
