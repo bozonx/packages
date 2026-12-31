@@ -1,0 +1,121 @@
+name: Publish Packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - sources.json
+      - scripts/**
+      - .github/workflows/publish.yml
+  repository_dispatch:
+    types: [release-published]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev apt-utils rpm createrepo-c gnupg xz-utils
+
+      - name: Import GPG signing key
+        id: gpg
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "::error::Missing required repository secret GPG_PRIVATE_KEY."
+            echo "Generate a dedicated signing key and add its armored private key to Settings -> Secrets and variables -> Actions -> GPG_PRIVATE_KEY."
+            exit 1
+          fi
+          GNUPGHOME="$(mktemp -d)"
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          key_id="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          if [[ -z "$key_id" ]]; then
+            echo "::error::Failed to extract GPG key fingerprint from GPG_PRIVATE_KEY."
+            exit 1
+          fi
+          echo "key_id=$key_id" >> "$GITHUB_OUTPUT"
+          echo "Imported GPG key: $key_id"
+
+      - name: Fetch release packages
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/fetch-packages.py --config sources.json --out-dir work
+
+      - name: Build APT repository
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          origin="$(python3 -c 'import json; print(json.load(open("sources.json"))["origin"])')"
+          label="$(python3 -c 'import json; print(json.load(open("sources.json"))["label"])')"
+          suite="$(python3 -c 'import json; print(json.load(open("sources.json"))["suite"])')"
+          component="$(python3 -c 'import json; print(json.load(open("sources.json"))["component"])')"
+          description="$(python3 -c 'import json; print(json.load(open("sources.json"))["description"])')"
+          scripts/build-apt.sh \
+            --debs-dir work/debs \
+            --out-dir dist/apt \
+            --gpg-key-id "${{ steps.gpg.outputs.key_id }}" \
+            --origin "$origin" \
+            --label "$label" \
+            --suite "$suite" \
+            --component "$component" \
+            --description "$description"
+
+      - name: Build RPM repository
+        env:
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          scripts/build-rpm.sh \
+            --rpms-dir work/rpms \
+            --out-dir dist/rpm \
+            --gpg-key-id "${{ steps.gpg.outputs.key_id }}"
+
+      - name: Export public GPG key and render site
+        run: |
+          gpg --batch --yes --armor --export "${{ steps.gpg.outputs.key_id }}" > dist/gpg.key
+          python3 scripts/render-site.py \
+            --config sources.json \
+            --manifest work/manifest.json \
+            --out-dir dist \
+            --gpg-key dist/gpg.key
+
+      - name: Smoke-test APT and RPM repositories
+        run: |
+          python3 scripts/smoke-test.py --site-dir dist
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

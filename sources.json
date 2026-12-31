@@ -1,0 +1,17 @@
+{
+  "site_url": "https://bozonx.github.io/packages",
+  "origin": "bozonx",
+  "label": "Bozonx Packages",
+  "suite": "stable",
+  "component": "main",
+  "description": "APT and RPM package repository for Bozonx projects",
+  "projects": [
+    {
+      "repo": "bozonx/tecloid",
+      "keep_releases": 2,
+      "checksum_asset": "SHA256SUMS",
+      "deb_pattern": "*.deb",
+      "rpm_pattern": "*.rpm"
+    }
+  ]
+}
