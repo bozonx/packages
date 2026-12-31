@@ -62,13 +62,14 @@ for rpm_file in "${RPM_FILES[@]}"; do
   cp -f "$rpm_file" "$OUT_DIR/packages/$(basename "$rpm_file")"
 done
 
-GPG_SIGN_CMD="%{__gpg} --batch --yes --no-tty --no-armor --no-secmem-warning --pinentry-mode loopback --digest-algo sha256 ${GPG_SIGN_PASS_FLAG} -u \"%{_gpg_name}\" -sbo %{__signature_filename} %{__plaintext_filename}"
+GPG_EXTRA_ARGS="--batch --yes --no-tty --pinentry-mode loopback ${GPG_SIGN_PASS_FLAG}"
 
 rpmsign \
   --define "_signature gpg" \
   --define "_gpg_name $GPG_KEY_ID" \
   --define "__gpg /usr/bin/gpg" \
-  --define "__gpg_sign_cmd $GPG_SIGN_CMD" \
+  --define "_gpg_digest_algo sha256" \
+  --define "_gpg_sign_cmd_extra_args $GPG_EXTRA_ARGS" \
   --addsign "$OUT_DIR"/packages/*.rpm
 
 TMP_PUBKEY="$TMP_DIR/pubkey.asc"
