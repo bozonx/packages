@@ -46,6 +46,7 @@ jobs:
             exit 1
           fi
           GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
           echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
           chmod 700 "$GNUPGHOME"
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
