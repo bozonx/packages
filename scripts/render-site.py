@@ -70,24 +70,48 @@ def build_package_rows(manifest: dict[str, object]) -> str:
     return "\n        ".join(rows) if rows else '<tr><td colspan="4">No packages published yet.</td></tr>'
 
 
+def format_deb822_inline_key(gpg_key: Path) -> str:
+    lines = gpg_key.read_text(encoding="utf-8").strip().splitlines()
+    formatted: list[str] = []
+    for line in lines:
+        stripped = line.rstrip()
+        if stripped:
+            formatted.append(f" {stripped}")
+        else:
+            formatted.append(" .")
+    return "\n".join(formatted)
+
+
+def pick_example_package(config: dict[str, object], manifest: dict[str, object]) -> str:
+    for source in (manifest.get("projects"), config.get("projects")):
+        if isinstance(source, list) and source:
+            first = source[0]
+            if isinstance(first, dict):
+                pkg = first.get("package")
+                if isinstance(pkg, str) and pkg.strip():
+                    return pkg.strip()
+                repo = first.get("repo")
+                if isinstance(repo, str) and repo.strip():
+                    return repo.strip().split("/")[-1]
+    return "tecloid"
+
+
 def render_html(
     *,
     label: str,
     description: str,
     site_url: str,
-    suite: str,
-    component: str,
     fingerprint: str,
     generated_at: str,
+    example_pkg: str,
     package_rows: str,
 ) -> str:
     e_label = html.escape(label)
     e_desc = html.escape(description)
     e_url = html.escape(site_url.rstrip("/"))
-    e_suite = html.escape(suite)
-    e_comp = html.escape(component)
     e_fpr = html.escape(fingerprint)
     e_gen = html.escape(generated_at)
+    e_example_pkg = html.escape(example_pkg)
 
     return f"""<!doctype html>
 <html lang="en">
@@ -177,29 +201,22 @@ def render_html(
   <div class="meta">
     <strong>GPG Key:</strong> <a href="gpg.key">{e_url}/gpg.key</a><br>
     <strong>Fingerprint:</strong> <code>{e_fpr}</code><br>
+    <strong>APT Sources File:</strong> <a href="bozonx.sources">{e_url}/bozonx.sources</a><br>
     <strong>RPM Repo File:</strong> <a href="bozonx.repo">{e_url}/bozonx.repo</a>
   </div>
 
   <h2>Debian / Ubuntu (APT)</h2>
-  <pre><code>curl -fsSL {e_url}/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/bozonx.gpg
-cat &lt;&lt;EOF | sudo tee /etc/apt/sources.list.d/bozonx.sources
-Types: deb
-URIs: {e_url}/apt
-Suites: {e_suite}
-Components: {e_comp}
-Signed-By: /usr/share/keyrings/bozonx.gpg
-EOF
-
-sudo apt update &amp;&amp; sudo apt install tecloid</code></pre>
+  <pre><code>sudo curl -fsSL {e_url}/bozonx.sources -o /etc/apt/sources.list.d/bozonx.sources
+sudo apt update &amp;&amp; sudo apt install {e_example_pkg}</code></pre>
 
   <h2>Fedora / RHEL (DNF)</h2>
   <pre><code>sudo curl -fsSL {e_url}/bozonx.repo -o /etc/yum.repos.d/bozonx.repo
-sudo dnf install tecloid</code></pre>
+sudo dnf install {e_example_pkg}</code></pre>
 
   <h2>openSUSE (Zypper)</h2>
   <pre><code>sudo rpm --import {e_url}/gpg.key
 sudo zypper addrepo --refresh {e_url}/rpm bozonx
-sudo zypper refresh &amp;&amp; sudo zypper install tecloid</code></pre>
+sudo zypper refresh &amp;&amp; sudo zypper install {e_example_pkg}</code></pre>
 
   <h2>Upgrading</h2>
   <p>Standard system upgrades pick up new releases automatically:</p>
@@ -261,6 +278,17 @@ def main() -> int:
 
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
+    inline_key = format_deb822_inline_key(args.gpg_key)
+    sources_file = (
+        "Types: deb\n"
+        f"URIs: {site_url}/apt\n"
+        f"Suites: {suite}\n"
+        f"Components: {component}\n"
+        "Signed-By:\n"
+        f"{inline_key}\n"
+    )
+    (out_dir / "bozonx.sources").write_text(sources_file, encoding="utf-8")
+
     repo_file = (
         "[bozonx]\n"
         f"name={label}\n"
@@ -272,15 +300,15 @@ def main() -> int:
     )
     (out_dir / "bozonx.repo").write_text(repo_file, encoding="utf-8")
 
+    example_pkg = pick_example_package(config, manifest)
     package_rows = build_package_rows(manifest)
     html_text = render_html(
         label=label,
         description=description,
         site_url=site_url,
-        suite=suite,
-        component=component,
         fingerprint=fingerprint,
         generated_at=generated_at,
+        example_pkg=example_pkg,
         package_rows=package_rows,
     )
     (out_dir / "index.html").write_text(html_text, encoding="utf-8")

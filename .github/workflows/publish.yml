@@ -102,7 +102,7 @@ jobs:
 
       - name: Smoke-test APT and RPM repositories
         run: |
-          python3 scripts/smoke-test.py --site-dir dist
+          python3 scripts/smoke-test.py --site-dir dist --manifest work/manifest.json
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

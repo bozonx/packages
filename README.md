@@ -10,15 +10,7 @@ Currently included:
 ### Debian / Ubuntu (APT)
 
 ```bash
-curl -fsSL https://bozonx.github.io/packages/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/bozonx.gpg
-cat <<EOF | sudo tee /etc/apt/sources.list.d/bozonx.sources
-Types: deb
-URIs: https://bozonx.github.io/packages/apt
-Suites: stable
-Components: main
-Signed-By: /usr/share/keyrings/bozonx.gpg
-EOF
-
+sudo curl -fsSL https://bozonx.github.io/packages/bozonx.sources -o /etc/apt/sources.list.d/bozonx.sources
 sudo apt update && sudo apt install tecloid
 ```
 
@@ -96,6 +88,8 @@ Add an entry to [`sources.json`](sources.json):
 ```json
 {
   "repo": "bozonx/my-new-app",
+  "package": "my-new-app",
+  "smoke_command": "my-new-app --version",
   "keep_releases": 2,
   "checksum_asset": "SHA256SUMS",
   "deb_pattern": "*.deb",

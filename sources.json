@@ -8,6 +8,8 @@
   "projects": [
     {
       "repo": "bozonx/tecloid",
+      "package": "tecloid",
+      "smoke_command": "tecloid --version",
       "keep_releases": 2,
       "checksum_asset": "SHA256SUMS",
       "deb_pattern": "*.deb",

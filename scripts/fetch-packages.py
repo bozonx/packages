@@ -151,7 +151,11 @@ def main() -> int:
             ]
 
             checksums: dict[str, str] | None = None
-            if checksum_asset and checksum_asset in assets_by_name:
+            if checksum_asset:
+                if checksum_asset not in assets_by_name:
+                    raise RuntimeError(
+                        f"Configured checksum asset {checksum_asset!r} missing from {repo} {tag}."
+                    )
                 cs_path = out_dir / "checksums" / slug / f"{tag}-{checksum_asset}"
                 download_file(assets_by_name[checksum_asset]["browser_download_url"], cs_path)
                 checksums = parse_sha256sums(cs_path.read_text(encoding="utf-8"))
@@ -213,6 +217,8 @@ def main() -> int:
         manifest_projects.append(
             {
                 "repo": repo,
+                "package": proj.get("package") or repo.split("/")[-1],
+                "smoke_command": proj.get("smoke_command"),
                 "releases": proj_releases,
             }
         )
